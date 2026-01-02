@@ -1,24 +1,54 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
-import { Stack } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
-import 'react-native-reanimated';
+import * as Notifications from "expo-notifications";
+import { Stack } from "expo-router";
+import { useEffect } from "react";
+import { Alert } from "react-native";
 
-import { useColorScheme } from '@/hooks/use-color-scheme';
+import { NotificationProvider } from "../services/notificationService";
 
-export const unstable_settings = {
-  anchor: '(tabs)',
-};
+Notifications.setNotificationHandler({
+  handleNotification:
+    async (): Promise<Notifications.NotificationBehavior> => ({
+      shouldShowAlert: true,
+      shouldPlaySound: true,
+      shouldSetBadge: true,
+      shouldShowBanner: true,
+      shouldShowList: true,
+    }),
+});
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
+  useEffect(() => {
+    requestNotificationPermission();
+  }, []);
+
+  async function requestNotificationPermission() {
+    const { status } = await Notifications.getPermissionsAsync();
+
+    if (status !== "granted") {
+      const request = await Notifications.requestPermissionsAsync();
+
+      if (request.status !== "granted") {
+        Alert.alert(
+          "Permissão necessária",
+          "Ative as notificações para receber lembretes das atividades."
+        );
+      }
+    }
+  }
 
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+    <NotificationProvider>
       <Stack>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
+        <Stack.Screen name="index" options={{ title: "Atividades" }} />
+        <Stack.Screen
+          name="add-activity"
+          options={{ title: "Nova Atividade" }}
+        />
+        <Stack.Screen
+          name="activities-list"
+          options={{ title: "Minhas Atividades" }}
+        />
       </Stack>
-      <StatusBar style="auto" />
-    </ThemeProvider>
+    </NotificationProvider>
   );
 }

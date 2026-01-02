@@ -1,98 +1,327 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import { router, useFocusEffect } from "expo-router";
+import { useCallback, useState } from "react";
+import {
+  Alert,
+  FlatList,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+import { Activity, WeekDay } from "@/models/Activity";
+import { useNotifications } from "@/services/notificationService";
+import { storageService } from "@/services/storageService";
+
+const DAY_LABELS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 
 export default function HomeScreen() {
-  return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+  const { rescheduleAllActivities } = useNotifications();
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [currentActivities, setCurrentActivities] = useState<Activity[]>([]);
+
+  const loadActivities = useCallback(async () => {
+    const loaded = await storageService.loadActivities();
+    setActivities(loaded);
+
+    const activeNow = loaded.filter((activity) => activity.isCurrentlyActive());
+
+    setCurrentActivities(activeNow);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadActivities();
+    }, [loadActivities])
+  );
+
+  async function toggleActivityStatus(activity: Activity) {
+    const updated = new Activity({
+      id: activity.id,
+      name: activity.name,
+      startTime: activity.startTime,
+      endTime: activity.endTime,
+      daysOfWeek: activity.daysOfWeek,
+      isActive: !activity.isActive,
+    });
+
+    const saved = await storageService.updateActivity(updated);
+
+    if (!saved) {
+      return;
+    }
+
+    const allActivities = await storageService.loadActivities();
+    await rescheduleAllActivities(allActivities);
+    await loadActivities();
+  }
+
+  function deleteActivity(activityId: string) {
+    Alert.alert("Confirmar", "Tem certeza que deseja excluir esta atividade?", [
+      { text: "Cancelar", style: "cancel" },
+      {
+        text: "Excluir",
+        style: "destructive",
+        onPress: async () => {
+          await storageService.removeActivity(activityId);
+          const allActivities = await storageService.loadActivities();
+          await rescheduleAllActivities(allActivities);
+          await loadActivities();
+        },
+      },
+    ]);
+  }
+
+  const today = new Date().getDay() as WeekDay;
+  const todayActivities = activities.filter((activity) =>
+    activity.daysOfWeek.includes(today)
+  );
+
+  const renderActivityItem = ({ item }: { item: Activity }) => (
+    <View style={styles.activityCard}>
+      <View style={styles.activityInfo}>
+        <Text style={styles.activityName}>{item.name}</Text>
+
+        <Text style={styles.activityTime}>
+          {item.startTime} até {item.endTime}
+        </Text>
+
+        <Text style={styles.activityDays}>
+          Dias: {item.daysOfWeek.map((d) => DAY_LABELS[d]).join(", ")}
+        </Text>
+      </View>
+
+      <View style={styles.activityActions}>
+        <TouchableOpacity
+          style={[
+            styles.toggleButton,
+            item.isActive
+              ? styles.toggleButtonActive
+              : styles.toggleButtonInactive,
+          ]}
+          onPress={() => toggleActivityStatus(item)}
+        >
+          <Text style={styles.toggleButtonText}>
+            {item.isActive ? "Ativa" : "Inativa"}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.deleteButton}
+          onPress={() => deleteActivity(item.id)}
+        >
+          <Text style={styles.deleteButtonText}>Excluir</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+
+  return (
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <Text style={styles.title}>Lembretes de Atividade</Text>
+
+        {currentActivities.length > 0 && (
+          <View style={styles.currentActivities}>
+            <Text style={styles.currentActivitiesTitle}>
+              Atividades no momento ({currentActivities.length})
+            </Text>
+
+            {currentActivities.map((activity) => (
+              <Text key={activity.id} style={styles.currentActivity}>
+                • {activity.name} ({activity.startTime} até {activity.endTime})
+              </Text>
+            ))}
+          </View>
+        )}
+      </View>
+
+      <View style={styles.actions}>
+        <TouchableOpacity
+          style={styles.addButton}
+          onPress={() => router.push("/add-activity")}
+        >
+          <Text style={styles.addButtonText}>+ Nova Atividade</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.listButton}
+          onPress={() => router.push("/activities-list")}
+        >
+          <Text style={styles.listButtonText}>Ver Todas</Text>
+        </TouchableOpacity>
+      </View>
+
+      <Text style={styles.sectionTitle}>Atividades de Hoje</Text>
+
+      {todayActivities.length > 0 ? (
+        <FlatList
+          data={todayActivities}
+          renderItem={renderActivityItem}
+          keyExtractor={(item) => item.id}
+          style={styles.list}
+        />
+      ) : (
+        <View style={styles.emptyState}>
+          <Text style={styles.emptyStateText}>
+            Nenhuma atividade agendada para hoje.
+          </Text>
+          <Text style={styles.emptyStateSubtext}>
+            Adicione uma nova atividade para começar.
+          </Text>
+        </View>
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  container: {
+    flex: 1,
+    backgroundColor: "#f5f5f5",
   },
-  stepContainer: {
-    gap: 8,
+  header: {
+    backgroundColor: "#2196F3",
+    padding: 20,
+    paddingTop: 50,
+  },
+  title: {
+    fontSize: 24,
+    fontWeight: "bold",
+    color: "white",
+    marginBottom: 10,
+  },
+  currentActivities: {
+    backgroundColor: "rgba(255, 255, 255, 0.2)",
+    borderRadius: 8,
+    padding: 10,
+    marginTop: 10,
+  },
+  currentActivitiesTitle: {
+    color: "white",
+    fontWeight: "600",
+    marginBottom: 5,
+  },
+  currentActivity: {
+    color: "white",
+    marginLeft: 5,
+  },
+  actions: {
+    flexDirection: "row",
+    padding: 20,
+    justifyContent: "space-around",
+  },
+  addButton: {
+    backgroundColor: "#4CAF50",
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    borderRadius: 8,
+    flex: 1,
+    marginRight: 10,
+    alignItems: "center",
+  },
+  addButtonText: {
+    color: "white",
+    fontSize: 16,
+    fontWeight: "600",
+  },
+  listButton: {
+    backgroundColor: "#FF9800",
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    borderRadius: 8,
+    flex: 1,
+    marginLeft: 10,
+    alignItems: "center",
+  },
+  listButtonText: {
+    color: "white",
+    fontSize: 16,
+    fontWeight: "600",
+  },
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: "600",
+    marginHorizontal: 20,
+    marginBottom: 10,
+    color: "#333",
+  },
+  list: {
+    paddingHorizontal: 20,
+  },
+  activityCard: {
+    backgroundColor: "white",
+    borderRadius: 8,
+    padding: 15,
+    marginBottom: 10,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    elevation: 3,
+  },
+  activityInfo: {
+    flex: 1,
+  },
+  activityName: {
+    fontSize: 16,
+    fontWeight: "bold",
+    marginBottom: 4,
+  },
+  activityTime: {
+    fontSize: 14,
+    color: "#666",
+    marginBottom: 4,
+  },
+  activityDays: {
+    fontSize: 12,
+    color: "#888",
+  },
+  activityActions: {
+    alignItems: "flex-end",
+  },
+  toggleButton: {
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 4,
+    marginBottom: 5,
+  },
+  toggleButtonActive: {
+    backgroundColor: "#4CAF50",
+  },
+  toggleButtonInactive: {
+    backgroundColor: "#F44336",
+  },
+  toggleButtonText: {
+    color: "white",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  deleteButton: {
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    backgroundColor: "#FF5722",
+    borderRadius: 4,
+  },
+  deleteButtonText: {
+    color: "white",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  emptyState: {
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 40,
+  },
+  emptyStateText: {
+    fontSize: 16,
+    color: "#666",
+    textAlign: "center",
     marginBottom: 8,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  emptyStateSubtext: {
+    fontSize: 14,
+    color: "#999",
+    textAlign: "center",
   },
 });
